@@ -82,9 +82,8 @@ var API_URL = "https://script.google.com/macros/s/AKfycbyJGqY1YyGpb8Ox6925DKUDUc
       <b style="color:var(--navy)">محاضرة اليوم:</b>
       <select id="sess" onchange="pick()" style="flex:1;min-width:240px"></select>
       <button class="ghost" onclick="setLoc()">📍 تحديد موقع القاعة من هنا</button>
+      <button class="ghost" onclick="setLocLink()">🔗 موقع القاعة من رابط</button>
       <button onclick="toggleFs()">⛶ ملء الشاشة</button>
-      <button class="ghost" onclick="copyLink()">🔗 نسخ رابط الدخول</button>
-      <button class="ghost" onclick="logout()">خروج</button>
     </div>
     <div id="locMsg"></div>
 
@@ -121,19 +120,14 @@ var PIN = '', SID = '', timer = null, list = [];
 function $(i){ return document.getElementById(i); }
 function esc(s){ return String(s).replace(/[&<>"']/g, function(c){ return {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]; }); }
 
-var KEY = 'nvu_admin_pin';
-function store(v){ try { if (v) localStorage.setItem(KEY, v); else localStorage.removeItem(KEY); } catch(e){} }
-function stored(){ try { return localStorage.getItem(KEY) || ''; } catch(e){ return ''; } }
-
 function login(){
   PIN = $('pin').value; $('lerr').textContent = '';
-  if (!PIN) return;
   google.script.run.withSuccessHandler(function(s){
-    store(PIN); list = s; $('login').classList.add('hidden'); $('app').classList.remove('hidden');
+    list = s; $('login').classList.add('hidden'); $('app').classList.remove('hidden');
     if (!s.length){ $('sess').innerHTML = '<option>لا توجد محاضرات مسجّلة اليوم في ورقة المحاضرات</option>'; return; }
     $('sess').innerHTML = s.map(function(x){ return '<option value="'+esc(x.id)+'">\u2066'+esc(x.start)+' – '+esc(x.end)+' · '+esc(x.course)+' · '+esc(x.group)+'\u2069</option>'; }).join('');
     pick();
-  }).withFailureHandler(function(e){ store(''); $('lerr').textContent = e.message; }).adminSessions(PIN);
+  }).withFailureHandler(function(e){ $('lerr').textContent = e.message; }).adminSessions(PIN);
 }
 
 function pick(){ SID = $('sess').value; tick(); if (timer) clearInterval(timer); timer = setInterval(tick, 3000); }
@@ -162,24 +156,40 @@ function setLoc(){
   }, function(){ $('locMsg').innerHTML = '<div class="warn">تعذّر تحديد الموقع — اسمح للمتصفح بالوصول إلى موقعك.</div>'; }, { enableHighAccuracy:true, timeout:20000, maximumAge:0 });
 }
 
-function copyLink(){
-  var u = location.origin + location.pathname + '#k=' + encodeURIComponent(PIN);
-  function ok(){ alert('تم نسخ رابط الدخول المباشر.\nاحفظه في مكان آمن ولا تشاركه، فهو يحتوي على الرقم السري.'); }
-  if (navigator.clipboard) navigator.clipboard.writeText(u).then(ok, function(){ prompt('انسخ الرابط:', u); });
-  else prompt('انسخ الرابط:', u);
+/* موقع القاعة من رابط خرائط Google أو إحداثيات مكتوبة */
+function coordsFrom(t){
+  t = decodeURIComponent(String(t || '')).replace(/\s+/g, ' ');
+  var pats = [/!3d(-?\d+\.\d+)!4d(-?\d+\.\d+)/, /[?&](?:q|query|ll|destination|daddr)=(?:loc:)?(-?\d+\.\d+)\s*,\s*(-?\d+\.\d+)/, /@(-?\d+\.\d+),(-?\d+\.\d+)/, /^\s*\(?(-?\d{1,2}\.\d+)\s*[, ]\s*(-?\d{1,3}\.\d+)\)?\s*$/];
+  for (var i = 0; i < pats.length; i++){
+    var m = t.match(pats[i]);
+    if (m){ var a = +m[1], b = +m[2]; if (Math.abs(a) <= 90 && Math.abs(b) <= 180) return { lat: a, lng: b }; }
+  }
+  return null;
 }
-function logout(){ store(''); PIN = ''; if (timer) clearInterval(timer); location.replace(location.origin + location.pathname); }
+function setLocLink(){
+  var t = prompt('الصق رابط موقع القاعة من خرائط Google (مشاركة ← نسخ الرابط)\nأو اكتب الإحداثيات بهذا الشكل: 30.0444, 31.2357');
+  if (!t) return;
+  t = t.trim();
+  var c = coordsFrom(t);
+  if (c) return saveLoc(c);
+  if (!/^https?:\/\//i.test(t)){ alert('لم أتعرّف على الرابط أو الإحداثيات.'); return; }
+  $('locMsg').innerHTML = '<div class="warn">جارٍ قراءة الرابط…</div>';
+  google.script.run.withSuccessHandler(function(u){
+    var c2 = coordsFrom(u);
+    if (c2) saveLoc(c2);
+    else $('locMsg').innerHTML = '<div class="warn">لا يحتوي الرابط على إحداثيات. في خرائط Google اضغط مطوّلًا على مكان القاعة لإسقاط دبوس، ثم انسخ الإحداثيات أو شارك رابط الدبوس.</div>';
+  }).withFailureHandler(function(e){ $('locMsg').innerHTML = '<div class="warn">' + esc(e.message) + '</div>'; }).adminResolveLink(PIN, t);
+}
+function saveLoc(c){
+  var all = confirm('الموقع: ' + c.lat.toFixed(6) + ', ' + c.lng.toFixed(6) + '\n\nهل يُطبَّق هذا الموقع على جميع محاضرات المقرر والمجموعة نفسيهما التي لم يُحدَّد لها موقع بعد؟\n(OK = نعم، Cancel = هذه المحاضرة فقط)');
+  google.script.run.withSuccessHandler(function(n){
+    $('locMsg').innerHTML = '<div class="warn" style="background:#E7F6EC;color:#1E7B34">تم حفظ موقع القاعة لـ ' + n + ' محاضرة ✓ — <a target="_blank" href="https://www.google.com/maps?q=' + c.lat + ',' + c.lng + '">عرض على الخريطة</a></div>'; tick();
+  }).withFailureHandler(function(e){ alert(e.message); }).adminSetLocation(PIN, SID, c.lat, c.lng, all);
+}
 
 function toggleFs(){ $('codeCard').classList.toggle('fs'); }
 $('appurl').textContent = location.origin + location.pathname.replace(/admin(\.html)?$/, '');
 $('pin').addEventListener('keydown', function(e){ if (e.key === 'Enter') login(); });
-
-/* الدخول المباشر: admin.html#k=الرقم_السري ، أو من الجهاز نفسه بعد أول دخول */
-(function(){
-  var m = location.hash.match(/[#&]k=([^&]+)/), k = m ? decodeURIComponent(m[1]) : stored();
-  if (m) history.replaceState(null, '', location.pathname);
-  if (k){ $('pin').value = k; login(); }
-})();
 </script>
 </body>
 </html>
