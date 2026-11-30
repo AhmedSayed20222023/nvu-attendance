@@ -83,6 +83,8 @@ var API_URL = "https://script.google.com/macros/s/AKfycbyJGqY1YyGpb8Ox6925DKUDUc
       <select id="sess" onchange="pick()" style="flex:1;min-width:240px"></select>
       <button class="ghost" onclick="setLoc()">📍 تحديد موقع القاعة من هنا</button>
       <button onclick="toggleFs()">⛶ ملء الشاشة</button>
+      <button class="ghost" onclick="copyLink()">🔗 نسخ رابط الدخول</button>
+      <button class="ghost" onclick="logout()">خروج</button>
     </div>
     <div id="locMsg"></div>
 
@@ -119,14 +121,19 @@ var PIN = '', SID = '', timer = null, list = [];
 function $(i){ return document.getElementById(i); }
 function esc(s){ return String(s).replace(/[&<>"']/g, function(c){ return {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]; }); }
 
+var KEY = 'nvu_admin_pin';
+function store(v){ try { if (v) localStorage.setItem(KEY, v); else localStorage.removeItem(KEY); } catch(e){} }
+function stored(){ try { return localStorage.getItem(KEY) || ''; } catch(e){ return ''; } }
+
 function login(){
   PIN = $('pin').value; $('lerr').textContent = '';
+  if (!PIN) return;
   google.script.run.withSuccessHandler(function(s){
-    list = s; $('login').classList.add('hidden'); $('app').classList.remove('hidden');
+    store(PIN); list = s; $('login').classList.add('hidden'); $('app').classList.remove('hidden');
     if (!s.length){ $('sess').innerHTML = '<option>لا توجد محاضرات مسجّلة اليوم في ورقة المحاضرات</option>'; return; }
     $('sess').innerHTML = s.map(function(x){ return '<option value="'+esc(x.id)+'">\u2066'+esc(x.start)+' – '+esc(x.end)+' · '+esc(x.course)+' · '+esc(x.group)+'\u2069</option>'; }).join('');
     pick();
-  }).withFailureHandler(function(e){ $('lerr').textContent = e.message; }).adminSessions(PIN);
+  }).withFailureHandler(function(e){ store(''); $('lerr').textContent = e.message; }).adminSessions(PIN);
 }
 
 function pick(){ SID = $('sess').value; tick(); if (timer) clearInterval(timer); timer = setInterval(tick, 3000); }
@@ -155,9 +162,24 @@ function setLoc(){
   }, function(){ $('locMsg').innerHTML = '<div class="warn">تعذّر تحديد الموقع — اسمح للمتصفح بالوصول إلى موقعك.</div>'; }, { enableHighAccuracy:true, timeout:20000, maximumAge:0 });
 }
 
+function copyLink(){
+  var u = location.origin + location.pathname + '#k=' + encodeURIComponent(PIN);
+  function ok(){ alert('تم نسخ رابط الدخول المباشر.\nاحفظه في مكان آمن ولا تشاركه، فهو يحتوي على الرقم السري.'); }
+  if (navigator.clipboard) navigator.clipboard.writeText(u).then(ok, function(){ prompt('انسخ الرابط:', u); });
+  else prompt('انسخ الرابط:', u);
+}
+function logout(){ store(''); PIN = ''; if (timer) clearInterval(timer); location.replace(location.origin + location.pathname); }
+
 function toggleFs(){ $('codeCard').classList.toggle('fs'); }
 $('appurl').textContent = location.origin + location.pathname.replace(/admin(\.html)?$/, '');
 $('pin').addEventListener('keydown', function(e){ if (e.key === 'Enter') login(); });
+
+/* الدخول المباشر: admin.html#k=الرقم_السري ، أو من الجهاز نفسه بعد أول دخول */
+(function(){
+  var m = location.hash.match(/[#&]k=([^&]+)/), k = m ? decodeURIComponent(m[1]) : stored();
+  if (m) history.replaceState(null, '', location.pathname);
+  if (k){ $('pin').value = k; login(); }
+})();
 </script>
 </body>
 </html>
